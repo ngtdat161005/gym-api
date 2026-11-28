@@ -22,6 +22,10 @@ if (strlen($newPassword) < PASSWORD_MIN) {
     json_response(["message" => "New password must contain at least " . PASSWORD_MIN . " characters."], 400);
 }
 
+if (strlen($newPassword) > 72) {
+    json_response(["message" => "New password is too long. Use a shorter password."], 400);
+}
+
 try {
     $pdo->beginTransaction();
     $statement = $pdo->prepare("SELECT password_hash FROM users WHERE user_id = ? FOR UPDATE");
