@@ -1,0 +1,11 @@
+# Local database credentials
+config/db.php
+.env
+.env.*
+!.env.example
+
+# Editor and runtime files
+.vscode/
+.idea/
+*.log
+.DS_Store
