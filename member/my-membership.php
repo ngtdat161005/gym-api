@@ -14,6 +14,7 @@ try {
                 p.duration_months AS durationMonths, p.price,
                 p.can_book_classes AS canBookClasses,
                 m.start_date AS startDate, m.end_date AS endDate, m.status,
+                GREATEST(0, DATEDIFF(m.end_date, CURDATE())) AS daysLeft,
                 CASE
                     WHEN m.status = 'cancelled' THEN 'cancelled'
                     WHEN CURDATE() < m.start_date THEN 'upcoming'
@@ -34,6 +35,7 @@ try {
         $membership["planId"] = (int) $membership["planId"];
         $membership["durationMonths"] = (int) $membership["durationMonths"];
         $membership["price"] = (int) $membership["price"];
+        $membership["daysLeft"] = (int) $membership["daysLeft"];
         $membership["canBookClasses"] = (bool) $membership["canBookClasses"];
 
         if ($current === null && $membership["state"] === "active") {
