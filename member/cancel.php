@@ -17,7 +17,7 @@ try {
     $pdo->beginTransaction();
 
     $statement = $pdo->prepare(
-        "SELECT session_id, TIMESTAMPDIFF(SECOND, NOW(), starts_at) AS secondsUntilStart
+        "SELECT session_id, status, TIMESTAMPDIFF(SECOND, NOW(), starts_at) AS secondsUntilStart
          FROM class_sessions WHERE session_id = ? FOR UPDATE"
     );
     $statement->execute([$sessionId]);
@@ -40,6 +40,10 @@ try {
 
     if ($booking["status"] !== "booked") {
         transaction_error($pdo, "This booking is already cancelled.", 409);
+    }
+
+    if ($session["status"] === "cancelled") {
+        transaction_error($pdo, "This session has been cancelled by the gym.", 409);
     }
 
     if ((int) $session["secondsUntilStart"] < CANCEL_HOURS * 3600) {
