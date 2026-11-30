@@ -4,8 +4,9 @@
  *   1. Thiếu field -> 400
  *   2. filter_var($email, FILTER_VALIDATE_EMAIL) sai -> 400
  *   3. strlen($password) < PASSWORD_MIN -> 400
- *   4. SELECT email đã có -> 409
- *   5. INSERT với password_hash($password, PASSWORD_DEFAULT), role mặc định member
+ *   4. Kiểm tra SĐT tùy chọn: 10 chữ số, bắt đầu bằng 0
+ *   5. SELECT email đã có -> 409
+ *   6. INSERT với password_hash($password, PASSWORD_DEFAULT), role mặc định member
  * Docs: https://www.php.net/manual/en/function.password-hash.php
  *       https://www.php.net/manual/en/filter.filters.validate.php
  */
@@ -56,9 +57,12 @@ if ($phone !== null) {
     }
 }
 
-if (mb_strlen($fullName, "UTF-8") > 100 || mb_strlen($email, "UTF-8") > 150 ||
-    ($phone !== null && mb_strlen($phone, "UTF-8") > 20)) {
-    json_response(["message" => "Full name, email or phone number exceeds the allowed length."], 400);
+if ($phone !== null && !preg_match('/^0[0-9]{9}$/D', $phone)) {
+    json_response(["message" => "Phone must contain 10 digits and start with 0."], 400);
+}
+
+if (mb_strlen($fullName, "UTF-8") > 100 || mb_strlen($email, "UTF-8") > 150) {
+    json_response(["message" => "Full name or email exceeds the allowed length."], 400);
 }
 
 try {
