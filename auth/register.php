@@ -49,6 +49,10 @@ if (strlen($password) < PASSWORD_MIN) {
     json_response(["message" => "Password must contain at least " . PASSWORD_MIN . " characters."], 400);
 }
 
+if (strlen($password) > 72) {
+    json_response(["message" => "Password is too long. Use a shorter password."], 400);
+}
+
 if ($phone !== null) {
     $phone = trim($phone);
 

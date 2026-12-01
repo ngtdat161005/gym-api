@@ -45,6 +45,10 @@ try {
     $statement->execute([$startDate, $durationMonths]);
     $endDate = $statement->fetchColumn();
 
+    if ($endDate === null || $endDate === false) {
+        transaction_error($pdo, "Start date is out of range.", 400);
+    }
+
     $statement = $pdo->prepare(
         "SELECT membership_id FROM memberships
          WHERE user_id = ? AND status = 'active' AND start_date <= ? AND end_date >= ?
