@@ -3,8 +3,13 @@
 PHP/PDO JSON API for the Gym Fitness course project. The API handles authentication, membership eligibility,
 class schedules, bookings and administrator operations against the eight-table `gym_fitness` database.
 
-The React application and SQL files are maintained in a separate repository named `gym-fitness-react`.
+The React application and SQL files are maintained in a separate repository:
+[ngtdat161005/gym-fitness-react](https://github.com/ngtdat161005/gym-fitness-react).
 This repository contains the PHP backend only.
+
+```sh
+git clone https://github.com/ngtdat161005/gym-api.git <XAMPP>/htdocs/gym-api
+```
 
 ## Requirements
 
@@ -106,7 +111,8 @@ For create/update endpoints, an absent/null/empty `id` creates a record; a posit
 
 ## Business rules
 
-- Registration creates a Member account without assigning a plan.
+- Registration creates a Member account without assigning a plan. Passwords must be 8–72 bytes,
+  matching bcrypt's limit; registration and password change apply the same rule.
 - Gold does not include group classes. Diamond and VIP eligibility comes from `membership_plans.can_book_classes`.
 - Booking requires an active membership covering the session date, a scheduled future session,
   no existing booked row for that member/session, and capacity remaining on the server.
@@ -120,6 +126,7 @@ For create/update endpoints, an absent/null/empty `id` creates a record; a posit
 - Admin cancellation preserves bookings. Member history identifies sessions cancelled by the gym.
 - Capacity cannot be reduced below the number already booked.
 - Assignments reject overlapping active date ranges. End dates use SQL `DATE_ADD`; validity is inclusive.
+  A start date whose end date would fall outside the database date range is rejected with HTTP 400.
 - Deactivating a plan stops new assignments but preserves the entitlement of memberships already assigned.
 - Referenced classes, trainers and plans cannot be deleted. Assigned plans cannot change tier/duration.
 
@@ -148,11 +155,10 @@ Get-ChildItem -Recurse -Filter *.php | ForEach-Object { & $phpExe -l $_.FullName
 Syntax checks do not establish correct authorization, persistence or concurrency behaviour.
 The repositories do not currently contain a maintained automated regression suite.
 
-Known input boundaries still needing correction:
+Previously reported input boundaries, fixed in commit `bdf7b1b`:
 
-- Registration accepts passwords beyond bcrypt's 72-byte limit. Different suffixes after that limit
-  can authenticate as the same password; registration and password-change validation need to agree.
-- An extreme membership start date can overflow `DATE_ADD` and return HTTP 500 instead of an input error.
+- Registration now rejects passwords longer than 72 bytes with HTTP 400, as password change already did.
+- An extreme membership start date that overflows `DATE_ADD` now returns HTTP 400 and rolls back, instead of HTTP 500.
 
 ## References
 
