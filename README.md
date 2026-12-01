@@ -1,128 +1,163 @@
 # Gym API
 
-PHP/PDO backend for the current eight-table `gym_fitness` schema.
-Original task comments remain in the existing PHP files.
+PHP/PDO JSON API for the Gym Fitness course project. The API handles authentication, membership eligibility,
+class schedules, bookings and administrator operations against the eight-table `gym_fitness` database.
 
-## Current status
+The React application and SQL files are maintained in a separate repository named `gym-fitness-react`.
+This repository contains the PHP backend only.
 
-Backend code has been written. Authentication, public-data loading and Admin
-session creation/editing have since been integrated with React and exercised
-against the local database. Monthly creation, duplicate skipping and concurrent
-creation were checked on 2026-11-28 using isolated fixtures, which were removed.
-This does not establish runtime verification of every Member/Admin endpoint.
-No schema import or database rebuild was performed in the Admin integration.
+## Requirements
 
-The database connection remains in `config/db.php`. The existing host, port,
-user and password are preserved. PHP and the database connection use Vietnam
-time (`Asia/Ho_Chi_Minh` / `+07:00`). Never copy real connection credentials
-into a shared README.
+- XAMPP with Apache, PHP 8.2 and MariaDB 10.4.
+- PHP extensions: `pdo_mysql` and `mbstring`.
+- The schema and seed from `gym-fitness-react/database/gym_fitness.sql`.
 
-## Requests and responses
+No Composer installation is required by the current backend.
+
+## Local setup
+
+1. Place this repository at `<XAMPP>/htdocs/gym-api`.
+2. If `config/db.php` does not exist, copy `config/db.example.php` to that path.
+3. Set the database host, database name, MySQL port, user and password for your machine.
+4. Start Apache and MySQL in XAMPP.
+5. Import `database/gym_fitness.sql` from the frontend repository through phpMyAdmin when creating a fresh database.
+6. Open `http://127.0.0.1/gym-api/public/plans.php` and check that it returns a JSON array.
+
+The database name is `gym_fitness`. The example configuration uses port `3307`, matching the development machine;
+the usual XAMPP MySQL port is `3306`. The MySQL port is independent of Apache's HTTP port.
+Keep `config/db.php` local: it is excluded from Git. Do not publish real connection credentials.
+
+**The seed contains `DROP TABLE` statements.** Export a backup before importing over data you need to keep.
+The frontend repository also contains one-time migrations for older databases. A fresh import already includes
+those schema and sample-data changes; inspect each migration before applying it.
+
+Run the React application with `npm run dev` in its own repository. Its Vite proxy forwards `/gym-api/*`
+to Apache at `http://127.0.0.1`. Calls made through that dev origin share the PHP session cookie.
+
+## Request and response conventions
 
 - Base path: `/gym-api/`.
-- Non-empty request bodies use `Content-Type: application/json`.
-- Successful list endpoints return JSON arrays; an empty list is `[]`.
+- Non-empty request bodies must use `Content-Type: application/json`.
+- Read endpoints return JSON arrays or objects; an empty list is `[]`.
 - Errors return `{ "message": "..." }` with an HTTP error status.
-- IDs and money are JSON numbers; permission/cancellation flags are booleans.
-- Authentication uses the PHP session cookie. API role checks run server-side.
-- A registration creates a member account without assigning a membership.
-- Changing a plan to inactive stops new assignments; it does not cancel an
-  existing member's assigned membership.
+- Numeric IDs and prices are JSON numbers. Permission and cancellation flags are booleans.
+- Dates use `YYYY-MM-DD`; times use a 24-hour format. PHP/database calculations use Vietnam time.
+- Authentication uses the PHP session cookie. Every restricted endpoint checks access on the server.
+
+| Status | Meaning |
+| --- | --- |
+| 200 / 201 | Request succeeded / record created |
+| 400 | Invalid input |
+| 401 | No authenticated session |
+| 403 | Role or membership does not permit the operation |
+| 404 | Requested record was not found |
+| 405 | Unsupported HTTP method |
+| 409 | Duplicate, conflicting state or business-rule refusal |
+| 415 | Unsupported request content type |
+| 500 | Server/database error |
 
 ## Endpoints
 
-| File | Method | Access | Input / result |
-| --- | --- | --- | --- |
-| auth/register.php | POST | Public | fullName, email, password, phone? |
-| auth/login.php | POST | Public | email, password; returns user |
-| auth/logout.php | POST | Public/session | clears session and cookie |
-| auth/me.php | GET | Public/session | user or null |
-| public/plans.php | GET | Public | active plans |
-| public/categories.php | GET | Public | category IDs and names |
-| public/classes.php | GET | Public | q?; classes with assigned trainers |
-| public/trainers.php | GET | Public | trainers with classes taught |
-| public/sessions.php | GET | Public | month?, category?, classId?; scheduled sessions |
-| member/profile.php | GET/POST | Logged-in account | fullName, phone on POST |
-| member/change-password.php | POST | Logged-in account | currentPassword, newPassword |
-| member/book.php | POST | Member | sessionId |
-| member/cancel.php | POST | Member | sessionId |
-| member/my-bookings.php | GET | Member | upcoming/history arrays |
-| member/my-membership.php | GET | Member | current object or null; history array |
-| admin/sessions.php | GET/POST | Admin | from?/to?; id?, classId, trainerId, date, startTime, capacity, status, facility, repeatMonth? |
-| admin/members.php | GET | Admin | q?; member accounts and current membership |
-| admin/member-details.php | GET | Admin | id; member and full membership history |
-| admin/assign-membership.php | POST | Admin | userId, planId, startDate |
-| admin/bookings.php | GET | Admin | sessionId?, status? |
-| admin/trainers.php | GET/POST | Admin | id?, name, specialty, biography, image? |
-| admin/trainer-delete.php | POST | Admin | id |
-| admin/classes.php | GET/POST | Admin | id?, categoryId, name, description |
-| admin/class-delete.php | POST | Admin | id |
-| admin/plans.php | GET/POST | Admin | id?, tier, description, durationMonths, price, status |
-| admin/plan-delete.php | POST | Admin | id; only an unused plan can be deleted |
+### Authentication and public data
 
-An absent/null/empty `id` creates a record; a positive `id` updates it.
-Class/session IDs are generated by the database.
+| Endpoint | Method | Access | Input or result |
+| --- | --- | --- | --- |
+| `auth/register.php` | POST | Public | `fullName`, `email`, `password`, optional `phone` |
+| `auth/login.php` | POST | Public | `email`, `password`; returns the signed-in user |
+| `auth/logout.php` | POST | Public/session | Clears the session and expires its cookie |
+| `auth/me.php` | GET | Public/session | Current user or `null` |
+| `public/plans.php` | GET | Public | Active membership plans |
+| `public/categories.php` | GET | Public | Category IDs and names |
+| `public/classes.php` | GET | Public | Optional `q`; classes and their assigned trainers |
+| `public/trainers.php` | GET | Public | Trainers and classes taught |
+| `public/sessions.php` | GET | Public | Optional `month`, `category`, `classId`; scheduled sessions |
+
+### Account and member operations
+
+| Endpoint | Method | Access | Input or result |
+| --- | --- | --- | --- |
+| `member/profile.php` | GET / POST | Signed-in account | Profile; POST updates `fullName` and optional `phone` |
+| `member/change-password.php` | POST | Signed-in account | `currentPassword`, `newPassword` |
+| `member/booking-status.php` | GET | Member | `sessionId`; own booking and membership eligibility |
+| `member/book.php` | POST | Member | `sessionId` |
+| `member/cancel.php` | POST | Member | `sessionId` |
+| `member/my-bookings.php` | GET | Member | Upcoming and history arrays |
+| `member/my-membership.php` | GET | Member | Current membership or `null`, plus history |
+
+### Administrator operations
+
+| Endpoint | Method | Input or result |
+| --- | --- | --- |
+| `admin/classes.php` | GET / POST | Classes; POST: optional `id`, `categoryId`, `name`, `description` |
+| `admin/class-delete.php` | POST | `id`; refuses deletion when the class has sessions |
+| `admin/trainers.php` | GET / POST | Trainers; POST: optional `id`, `name`, `specialty`, `biography`, optional `image` |
+| `admin/trainer-delete.php` | POST | `id`; refuses deletion when the trainer has sessions |
+| `admin/sessions.php` | GET / POST | GET: optional `from`, `to`; POST fields described below |
+| `admin/bookings.php` | GET | Optional `sessionId`, `status` |
+| `admin/members.php` | GET | Optional `q` for name/email search |
+| `admin/member-details.php` | GET | `id`; member details and membership history |
+| `admin/assign-membership.php` | POST | `userId`, `planId`, `startDate` |
+| `admin/plans.php` | GET / POST | Optional `id`, `tier`, `description`, `durationMonths`, `price`, `status` |
+| `admin/plan-delete.php` | POST | `id`; only an unused plan can be deleted |
+
+Session POST fields: optional `id`, `classId`, `trainerId`, `date`, `startTime`, `capacity`, `status`, `facility`
+and optional `repeatMonth`. The server derives the end time; a client-supplied `endTime` does not override it.
+For create/update endpoints, an absent/null/empty `id` creates a record; a positive `id` updates it.
 
 ## Business rules
 
-- Gold has no group-class entitlement. Diamond/VIP have it through
-  `membership_plans.can_book_classes`, not a client-supplied tier.
-- A booking requires an active membership covering the actual session date,
-  a scheduled future session, no existing booked row, and room within capacity.
-- Booking, cancellation and Admin session updates lock the session row inside
-  a transaction. Capacity remains internal; public/member queries omit it.
-- A previously cancelled booking is reused when the member books again.
-- Cancellation requires ownership and at least `CANCEL_HOURS` before start.
-- Session start times must be whole hours. End time is derived using `SESSION_HOURS`; client endTime is ignored.
-  The full session must stay within one configured period in `SESSION_PERIODS`.
-- Admin cancellation preserves booking rows; the member response includes
-  `sessionCancelled`. Cancelled/upcoming-cancelled rows are in booking history.
-- A future membership is marked `upcoming`, an ended one `expired`, and an
-  explicitly cancelled one `cancelled`. Only a currently valid one is `current`.
-- Membership assignments lock the member account and reject overlapping active
-  date ranges. End dates use SQL `DATE_ADD` and membership validity is inclusive.
-- Referenced trainers/classes/plans cannot be deleted. An assigned plan cannot
-  change its tier/duration; its description, price and availability can be edited.
-- New sessions accept `repeatMonth: true` to create the same weekday/time in the
-  selected month, skipping past start times. The batch commits in one transaction.
-  An existing session with the same class, trainer, start and end is skipped,
-  including cancelled sessions. The response includes createdCount/skippedCount
-  and createdDates/skippedDates. There is no stored recurrence or series-wide edit.
-- Creation locks the trainer row before checking duplicates, so concurrent
-  requests for that trainer cannot insert the same batch twice through this API.
-- Sessions now carry a facility code: district-1, district-7 or thu-duc.
-  Admin must select a code when creating/updating a session. Existing rows remain
-  null until assigned; public/member/admin schedule data includes facility.
-  Trainer-time conflict rules are not added. These
-  endpoints do not implement payments or private PT.
+- Registration creates a Member account without assigning a plan.
+- Gold does not include group classes. Diamond and VIP eligibility comes from `membership_plans.can_book_classes`.
+- Booking requires an active membership covering the session date, a scheduled future session,
+  no existing booked row for that member/session, and capacity remaining on the server.
+- Booking and cancellation use transactions and session-row locks. Rebooking reuses a previously cancelled row.
+- Members may cancel only their own booking and at least `CANCEL_HOURS` before the session starts.
+- Public/member schedule and eligibility responses do not expose capacity or remaining-seat counts.
+- Starts must be whole hours. `SESSION_HOURS` and `SESSION_PERIODS` determine duration and period boundaries.
+- Facilities are fixed codes: `district-1`, `district-7`, `thu-duc`.
+- `repeatMonth: true` creates the selected weekday/time within the chosen month, skipping past start times
+  and matching existing sessions. The batch is transactional; this is not a stored recurrence or series-wide edit.
+- Admin cancellation preserves bookings. Member history identifies sessions cancelled by the gym.
+- Capacity cannot be reduced below the number already booked.
+- Assignments reject overlapping active date ranges. End dates use SQL `DATE_ADD`; validity is inclusive.
+- Deactivating a plan stops new assignments but preserves the entitlement of memberships already assigned.
+- Referenced classes, trainers and plans cannot be deleted. Assigned plans cannot change tier/duration.
 
-## Sources
+Online payments, private PT appointments and facility management are outside this API's current scope.
 
-- https://www.php.net/manual/en/pdo.prepared-statements.php
-- https://www.php.net/manual/en/pdo.transactions.php
-- https://www.php.net/manual/en/class.pdoexception.php
-- https://www.php.net/manual/en/function.password-hash.php
-- https://www.php.net/manual/en/function.password-verify.php
-- https://www.php.net/manual/en/features.session.security.management.php
-- https://dev.mysql.com/doc/refman/8.0/en/date-and-time-functions.html
-- https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/for-update
+## Structure
 
-## Existing database migration — 2026-11-28
+```text
+admin/       Administrator endpoints
+auth/        Registration, login, logout and current session
+config/      Connection example and shared business constants
+includes/    JSON responses, access checks and input helpers
+member/      Profile, password, membership and booking operations
+public/      Public catalog and schedule endpoints
+```
 
-The local database has already received the nullable class_sessions.facility
-column after a verified backup; old session values were preserved. For another
-existing database, run database/migrations/2026-11-28-session-facility.sql once.
-A fresh database/gym_fitness.sql import includes the column. No separate facility
-CRUD/table is introduced. Monthly pattern grouping separates different locations.
+## Verification and current limits
 
-## Local setup and version control
+Check PHP syntax from the backend directory in PowerShell, using the PHP executable from your XAMPP installation:
 
-Copy config/db.example.php to config/db.php, then enter the host, port, database
-name, user and password for your local MySQL/MariaDB service. The supplied port
-3307 matches this project's current XAMPP setup; adjust it for another machine.
-Keep config/db.php local; Git excludes it. No global PHP/XAMPP settings are changed.
-The SQL seed and one-time migrations are maintained in the frontend repository's
-database directory. Do not reimport the destructive seed over data to preserve.
+```powershell
+$phpExe = '<XAMPP>\php\php.exe'
+Get-ChildItem -Recurse -Filter *.php | ForEach-Object { & $phpExe -l $_.FullName }
+```
 
-This backend is a separate local Git repository on main. No remote or push is
-configured. Each feature group is committed separately.
+Syntax checks do not establish correct authorization, persistence or concurrency behaviour.
+The repositories do not currently contain a maintained automated regression suite.
+
+Known input boundaries still needing correction:
+
+- Registration accepts passwords beyond bcrypt's 72-byte limit. Different suffixes after that limit
+  can authenticate as the same password; registration and password-change validation need to agree.
+- An extreme membership start date can overflow `DATE_ADD` and return HTTP 500 instead of an input error.
+
+## References
+
+- [PDO prepared statements](https://www.php.net/manual/en/pdo.prepared-statements.php)
+- [PDO transactions](https://www.php.net/manual/en/pdo.transactions.php)
+- [Password hashing](https://www.php.net/manual/en/function.password-hash.php)
+- [PHP session security](https://www.php.net/manual/en/features.session.security.management.php)
+- [MariaDB FOR UPDATE](https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/for-update)
