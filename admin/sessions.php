@@ -1,5 +1,15 @@
 <?php
 /*
+ * GHI CHÚ HỌC TẬP
+ * Mục đích: đọc và lưu buổi tập cho Admin; có thể dùng cấu trúc kiểm tra này để học các endpoint quản trị
+ * khác.
+ * Được gọi bởi: ScheduleProvider.jsx qua GET để tải lịch và POST để thêm/sửa buổi.
+ * Kết quả: GET trả mảng session; POST trả message/id/endTime, hoặc số lượng và các ngày đã tạo/bỏ qua khi
+ * thêm.
+ * Phụ thuộc: helpers.php/rules.php, $pdo; fitness_classes, trainers, class_sessions và bookings.
+ */
+
+/*
  * BƯỚC 15 — require_admin()
  *   GET ?from=&to= -> buổi tập + capacity + bookedCount
  *   POST {id?, classId, trainerId, date, startTime, capacity, status}: id rỗng = thêm, có id = sửa
@@ -8,6 +18,8 @@
  */
 
 require __DIR__ . "/../includes/helpers.php";
+// Kiểm tra quyền ở server trước khi xử lý phương thức; ẩn nút hoặc chặn route React không ngăn người khác gọi
+// API trực tiếp.
 require_admin();
 
 $method = $_SERVER["REQUEST_METHOD"];
@@ -51,6 +63,7 @@ if ($method === "GET") {
             $parameters[] = $from->format("Y-m-d");
         }
 
+        // Dùng mốc đầu ngày kế tiếp và dấu < để lấy trọn ngày to, kể cả các buổi diễn ra buổi tối.
         if ($to !== null) {
             $sql .= " AND s.starts_at < ?";
             $parameters[] = $to->modify("+1 day")->format("Y-m-d");
@@ -76,6 +89,9 @@ if ($method === "GET") {
     }
 }
 
+// Phải kiểm tra lại dữ liệu tại PHP dù SessionDialog đã giới hạn ô nhập: request có thể được tự tạo ngoài
+// giao diện.
+// Trình tự mẫu: quyền/phương thức -> đầu vào -> dữ liệu liên quan -> transaction -> ghi -> JSON.
 $data = read_json();
 $id = null;
 
@@ -100,10 +116,13 @@ if (!is_bool($repeatMonth)) {
     json_response(["message" => "repeatMonth must be true or false."], 400);
 }
 
+// Lặp tháng chỉ áp dụng khi tạo mới; cập nhật một buổi không tự trở thành thao tác sửa hàng loạt.
 if ($id !== null && $repeatMonth) {
     json_response(["message" => "Monthly creation is only available for new sessions."], 400);
 }
 
+// Chỉ nhận giờ tròn; thời điểm kết thúc được server tính từ SESSION_HOURS, không lấy endTime do client tự
+// gửi.
 if (!preg_match('/^(?:[01][0-9]|2[0-3]):00(?::00)?$/', $startTime)) {
     json_response(["message" => "Start time must be a whole hour, such as 07:00 or 08:00."], 400);
 }
@@ -117,6 +136,7 @@ $startsAt = new DateTimeImmutable($date . " " . $startTime . ":00");
 $endsAt = $startsAt->modify("+" . SESSION_HOURS . " hours");
 $validPeriod = false;
 
+// Cả buổi phải nằm trọn trong một khung sáng/trưa/tối và cùng ngày; kiểm tra đầu giờ riêng lẻ chưa đủ.
 foreach (SESSION_PERIODS as $period) {
     if ($startsAt->format("Y-m-d") === $endsAt->format("Y-m-d") &&
         $startsAt->format("H:i") >= $period["start"] &&
@@ -139,6 +159,9 @@ try {
     }
 
     $pdo->beginTransaction();
+    // Khóa dòng HLV làm điểm đồng bộ cho các lần ghi cùng HLV, kể cả khi chưa tồn tại session để khóa.
+    // Các lượt tạo cùng HLV sẽ lần lượt kiểm tra trùng rồi ghi; file này không kiểm tra mọi trường hợp chồng
+    // giờ.
     $statement = $pdo->prepare("SELECT trainer_id FROM trainers WHERE trainer_id = ? FOR UPDATE");
     $statement->execute([$trainerId]);
 
@@ -169,6 +192,7 @@ try {
         transaction_error($pdo, "A session cannot be created or moved into the past.", 400);
     }
 
+    // Khi sửa sức chứa, không được giảm xuống dưới số booking còn hiệu lực; booking đã hủy không được tính.
     if ($capacity < $bookedCount) {
         transaction_error($pdo, "Capacity cannot be lower than the number of booked members.", 409);
     }
@@ -185,6 +209,8 @@ try {
         $responseStatus = 200;
     } else {
         $dates = [$startsAt];
+        // Quét cả tháng để lấy cùng thứ, giữ giờ ban đầu và chỉ chọn thời điểm > $now; ngày đã qua sẽ không
+        // được tạo.
         if ($repeatMonth) {
             $dates = [];
             $day = $startsAt->modify("first day of this month");
@@ -215,6 +241,9 @@ try {
             $findDuplicate->execute([
                 $classId, $trainerId, $day->format("Y-m-d H:i:s"), $end->format("Y-m-d H:i:s")
             ]);
+            // Trùng ở đây là cùng class_id, trainer_id, starts_at và ends_at theo câu SELECT phía trên.
+            // Bỏ qua ngày trùng và lưu skippedDates thay vì làm hỏng cả lần tạo tháng; SQL không so
+            // facility/status khi nhận diện trùng.
             if ($findDuplicate->fetch()) {
                 $skippedDates[] = $day->format("Y-m-d");
                 continue;
@@ -223,9 +252,13 @@ try {
                 $classId, $trainerId, $day->format("Y-m-d H:i:s"),
                 $end->format("Y-m-d H:i:s"), $capacity, $status, $facility
             ]);
+            // Giữ ID của buổi đầu tiên được tạo làm id trả về; các ngày còn lại được liệt kê trong
+            // createdDates.
             if ($id === null) $id = (int) $pdo->lastInsertId();
             $createdDates[] = $day->format("Y-m-d");
         }
+        // Commit cả nhóm trước khi trả kết quả; 201 nếu tạo được ít nhất một buổi, 200 nếu toàn bộ ngày đã
+        // tồn tại.
         $pdo->commit();
         json_response([
             "message" => "Session creation completed.", "id" => $id,

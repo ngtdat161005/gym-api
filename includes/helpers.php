@@ -1,5 +1,13 @@
 <?php
 /*
+ * GHI CHÚ HỌC TẬP
+ * Mục đích: khởi tạo session, nạp kết nối và cung cấp các hàm kiểm tra/đáp ứng dùng chung.
+ * Được gọi bởi: các endpoint PHP qua require ở đầu file.
+ * Kết quả: tạo $pdo; các hàm trả dữ liệu đã kiểm tra hoặc kết thúc request bằng JSON và HTTP status.
+ * Phụ thuộc: config/db.php, config/rules.php và các hàm session/PDO của PHP.
+ */
+
+/*
  * BƯỚC 2 — File chung, dòng đầu mọi API: require __DIR__ . "/../includes/helpers.php";
  * Việc cần làm:
  *   1. session_start();  require db.php và rules.php
@@ -16,6 +24,8 @@
 
 
 
+// Cấu hình cookie phải đặt trước session_start; HttpOnly hạn chế JavaScript đọc cookie phiên.
+// Secure chỉ bật khi PHP nhận biết HTTPS; cùng cookie này giúp PHP mở đúng session ở request sau.
 ini_set("session.use_strict_mode", "1");
 $cookieParams = session_get_cookie_params();
 $cookieParams["httponly"] = true;
@@ -37,6 +47,8 @@ try {
 function json_response($data, $status = 200) {
     http_response_code($status);
     echo json_encode($data, JSON_UNESCAPED_UNICODE);
+    // Dừng toàn bộ request sau khi trả JSON; nếu thiếu exit, endpoint có thể chạy tiếp câu lệnh ghi DB dù vừa
+    // từ chối quyền.
     exit;
 }
 
@@ -50,6 +62,8 @@ function read_json() {
     $contentType = $_SERVER["CONTENT_TYPE"] ?? "";
     $contentType = strtolower(trim(explode(";", $contentType)[0]));
 
+    // Body rỗng đã trả [] phía trên. Với body có nội dung, 415 từ chối kiểu dữ liệu không phải JSON;
+    // JSON hỏng hoặc không giải mã thành mảng sẽ bị nhánh bên dưới trả 400, là lỗi khác với sai Content-Type.
     if ($contentType !== "application/json") {
         json_response(["message" => "Use Content-Type: application/json."], 415);
     }
@@ -93,6 +107,7 @@ function require_member() {
     }
 }
 
+// Kiểm tra kiểu trước khi ép số để không vô tình chấp nhận mảng, boolean hoặc số vượt miền INT của DB.
 function positive_id($value, $field) {
     if (!is_int($value) && !is_string($value)) {
         json_response(["message" => $field . " must be a positive whole number."], 400);
@@ -118,6 +133,7 @@ function text_field($data, $field, $maxLength, $required = true) {
         json_response(["message" => $field . " must be text."], 400);
     }
 
+    // mb_strlen bên dưới đếm ký tự UTF-8 cho trường văn bản, giúp tên tiếng Việt không bị tính theo số byte.
     $value = trim($value);
 
     if ($required && $value === "") {
@@ -149,6 +165,8 @@ function valid_date($value, $field) {
     return $date;
 }
 
+// Đường thoát lỗi dùng chung: rollback nếu đang có transaction, rồi trả JSON và kết thúc qua json_response.
+// Nhờ vậy các nhánh từ chối không để lại phần dữ liệu đã ghi dở; hàm cũng dùng được trước khi mở transaction.
 function transaction_error($pdo, $message, $status) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
